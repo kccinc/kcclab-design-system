@@ -17,6 +17,7 @@ GitHub Packages(`npm.pkg.github.com`)로 배포
 3. 설치:
 ```bash
    pnpm add @kccinc/kcclab-design-system
+   npm add @kccinc/kcclab-design-system
 ```
 
 ## 사용법
