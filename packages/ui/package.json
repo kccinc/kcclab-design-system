@@ -1,6 +1,6 @@
 {
   "name": "@kccinc/kcclab-design-system",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "kcclab design system - React components and design tokens",
   "license": "MIT",
   "type": "module",
