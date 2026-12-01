@@ -1,19 +1,35 @@
 import { useId, useState } from "react";
 import { DayPicker } from "react-day-picker";
 import { ko } from "date-fns/locale";
+import { dayPickerThemeProps } from "./calendarShared";
 import { format } from "date-fns";
-import { Popover } from "../Popover";
+import { MonthPanel, YearPanel } from "./CalendarPanels";
+import {
+  CalendarIcon,
+  PickerField,
+  getYearRange,
+  isOutOfRange,
+  maskHint,
+  type PickerSize,
+  type PickerVariant,
+} from "./pickerShared";
 
-export type DatePickerVariant = "outline" | "filled";
-export type DatePickerSize = "sm" | "md" | "lg";
+export type DatePickerVariant = PickerVariant;
+export type DatePickerSize = PickerSize;
+export type DatePickerPrecision = "year" | "month" | "day";
 
 export interface DatePickerProps {
-  /** 선택된 날짜 (controlled). */
+  /** 선택된 날짜 (controlled). 연도 모드는 1월 1일, 연월 모드는 그 달 1일로 전달됩니다. */
   value?: Date;
   /** 선택된 날짜 (uncontrolled) 초기값. */
   defaultValue?: Date;
   /** 선택된 날짜가 바뀔 때 호출됩니다. */
   onValueChange?: (date: Date | undefined) => void;
+  /** 선택 단위 — 연도 / 연월 / 연월일. @default "day" */
+  precision?: DatePickerPrecision;
+  /** 직접 입력 모드 — 숫자만 입력하면 `2026-12-01` 형태로 구분자가 자동으로 들어가고, 달력은 아이콘 버튼으로 엽니다. @default false */
+  editable?: boolean;
+  /** 값이 없을 때 표시할 문구. 기본값은 일반 모드 "날짜 선택", 직접 입력 모드는 "YYYY-MM-DD" 같은 입력 형식입니다. */
   placeholder?: string;
   /** 비주얼 스타일. @default "outline" */
   variant?: DatePickerVariant;
@@ -21,7 +37,10 @@ export interface DatePickerProps {
   size?: DatePickerSize;
   /** 필수 선택 여부 (폼 검증용). @default false */
   required?: boolean;
+  /** 비활성화 여부. @default false */
   disabled?: boolean;
+  /** 읽기 전용 — 값은 보이지만 달력을 열거나 입력할 수 없습니다. @default false */
+  readOnly?: boolean;
   /** `errorMessage` 없이도 에러 상태 스타일을 강제로 적용합니다. */
   error?: boolean;
   /** 트리거 아래에 렌더링되며, 트리거를 에러 상태로 만듭니다. */
@@ -34,37 +53,30 @@ export interface DatePickerProps {
   className?: string;
 }
 
-function CalendarIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <rect x="3" y="5" width="18" height="16" rx="2" />
-      <path d="M3 10h18M8 3v4M16 3v4" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-const sizeClassName: Record<DatePickerSize, string> = {
-  sm: "h-[var(--ds-control-height-sm)] px-[var(--ds-space-3)] text-[length:var(--ds-font-size-caption1)] leading-[var(--ds-line-height-caption1)]",
-  md: "h-[var(--ds-control-height-md)] px-[var(--ds-space-4)] text-[length:var(--ds-font-size-body2)] leading-[var(--ds-line-height-body2)]",
-  lg: "h-[var(--ds-control-height-lg)] px-[var(--ds-space-5)] text-[length:var(--ds-font-size-body1)] leading-[var(--ds-line-height-body1)]",
+const DISPLAY_FORMAT: Record<DatePickerPrecision, string> = {
+  year: "yyyy년",
+  month: "yyyy년 M월",
+  day: "yyyy년 M월 d일",
 };
 
-function variantClassName(variant: DatePickerVariant, hasError: boolean) {
-  if (hasError) return "border-[var(--ds-color-border-danger)] bg-[var(--ds-color-background)]";
-  return variant === "filled"
-    ? "border-transparent bg-[var(--ds-color-grey-background)]"
-    : "border-[var(--ds-color-border)] bg-[var(--ds-color-background)]";
-}
+const MASK: Record<DatePickerPrecision, string> = {
+  year: "yyyy",
+  month: "yyyy-MM",
+  day: "yyyy-MM-dd",
+};
 
 export function DatePicker({
   value,
   defaultValue,
   onValueChange,
-  placeholder = "날짜 선택",
+  precision = "day",
+  editable = false,
+  placeholder,
   variant = "outline",
   size = "md",
   required = false,
   disabled = false,
+  readOnly = false,
   error = false,
   errorMessage,
   fromDate,
@@ -74,75 +86,99 @@ export function DatePicker({
 }: DatePickerProps) {
   const hasError = error || Boolean(errorMessage);
   const generatedId = useId();
-  const datePickerId = id ?? generatedId;
-  const errorId = `${datePickerId}-error`;
+  const fieldId = id ?? generatedId;
 
   const [open, setOpen] = useState(false);
   const isControlled = value !== undefined;
   const [uncontrolledValue, setUncontrolledValue] = useState<Date | undefined>(defaultValue);
   const currentValue = isControlled ? value : uncontrolledValue;
 
-  function handleSelect(date: Date | undefined) {
+  // 팝오버가 보여줄 달(연월일 모드) / 연도(연도·연월 모드). 열 때마다 값 → 없으면 오늘로 맞춥니다.
+  const [viewMonth, setViewMonth] = useState<Date>(() => currentValue ?? new Date());
+  const { minYear, maxYear } = getYearRange(currentValue, fromDate, toDate);
+
+  function handleOpenChange(next: boolean) {
+    if (next) setViewMonth(currentValue ?? new Date());
+    setOpen(next);
+  }
+
+  function commit(date: Date | undefined) {
     if (!isControlled) setUncontrolledValue(date);
     onValueChange?.(date);
+  }
+
+  function handlePick(date: Date | undefined) {
+    commit(date);
     setOpen(false);
   }
 
+  function handleTextCommit(date: Date | undefined) {
+    if (date && isOutOfRange(date, precision, fromDate, toDate)) return false;
+    commit(date);
+    if (date) setViewMonth(date);
+    return true;
+  }
+
+  const mask = MASK[precision];
+
   return (
-    <div className="ds-date-picker-wrapper w-full">
-      <Popover
-        open={disabled ? false : open}
-        onOpenChange={setOpen}
-        side="bottom"
-        align="start"
-        trigger={
-          <button
-            type="button"
-            id={datePickerId}
-            disabled={disabled}
-            className={[
-              "ds-date-picker-trigger flex w-full cursor-pointer items-center justify-between gap-[var(--ds-space-2)]",
-              "rounded-[var(--ds-radius-sm)] border transition-colors duration-150",
-              currentValue ? "text-[var(--ds-color-text-primary)]" : "text-[var(--ds-color-text-placeholder)]",
-              "disabled:cursor-not-allowed disabled:opacity-[var(--ds-opacity-disabled)]",
-              sizeClassName[size],
-              variantClassName(variant, hasError),
-              className,
-            ]
-              .filter(Boolean)
-              .join(" ")}
-            aria-invalid={hasError || undefined}
-            aria-required={required || undefined}
-            aria-describedby={errorMessage ? errorId : undefined}
-          >
-            {currentValue ? format(currentValue, "yyyy년 M월 d일", { locale: ko }) : placeholder}
-            <span className="w-[var(--ds-icon-sm)] h-[var(--ds-icon-sm)] shrink-0 text-[var(--ds-color-text-tertiary)]">
-              <CalendarIcon />
-            </span>
-          </button>
-        }
-      >
+    <PickerField
+      id={fieldId}
+      open={open}
+      onOpenChange={handleOpenChange}
+      icon={<CalendarIcon />}
+      iconLabel="달력 열기"
+      displayText={currentValue ? format(currentValue, DISPLAY_FORMAT[precision], { locale: ko }) : undefined}
+      placeholder={placeholder ?? (editable ? maskHint(mask) : "날짜 선택")}
+      editable={editable}
+      maskPattern={mask}
+      maskedValue={currentValue ? format(currentValue, mask) : ""}
+      onTextCommit={handleTextCommit}
+      variant={variant}
+      size={size}
+      required={required}
+      disabled={disabled}
+      readOnly={readOnly}
+      hasError={hasError}
+      errorMessage={errorMessage}
+      className={className}
+    >
+      {precision === "year" && (
+        <YearPanel
+          selected={currentValue}
+          viewYear={viewMonth.getFullYear()}
+          onViewYearChange={(year) => setViewMonth(new Date(year, 0, 1))}
+          onSelect={handlePick}
+          fromDate={fromDate}
+          toDate={toDate}
+        />
+      )}
+      {precision === "month" && (
+        <MonthPanel
+          selected={currentValue}
+          viewYear={viewMonth.getFullYear()}
+          onViewYearChange={(year) => setViewMonth(new Date(year, 0, 1))}
+          onSelect={handlePick}
+          minYear={minYear}
+          maxYear={maxYear}
+          fromDate={fromDate}
+          toDate={toDate}
+        />
+      )}
+      {precision === "day" && (
         <DayPicker
           mode="single"
           locale={ko}
+          {...dayPickerThemeProps}
+          month={viewMonth}
+          onMonthChange={setViewMonth}
+          startMonth={fromDate ?? new Date(minYear, 0, 1)}
+          endMonth={toDate ?? new Date(maxYear, 11, 31)}
           selected={currentValue}
-          onSelect={handleSelect}
-          startMonth={fromDate}
-          endMonth={toDate}
-          disabled={[
-            ...(fromDate ? [{ before: fromDate }] : []),
-            ...(toDate ? [{ after: toDate }] : []),
-          ]}
+          onSelect={handlePick}
+          disabled={[...(fromDate ? [{ before: fromDate }] : []), ...(toDate ? [{ after: toDate }] : [])]}
         />
-      </Popover>
-      {errorMessage && (
-        <p
-          id={errorId}
-          className="mt-[var(--ds-space-1)] text-[length:var(--ds-font-size-caption1)] leading-[var(--ds-line-height-caption1)] text-[var(--ds-color-danger)]"
-        >
-          {errorMessage}
-        </p>
       )}
-    </div>
+    </PickerField>
   );
 }
